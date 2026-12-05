@@ -1,14 +1,14 @@
 # rating-streaming Specification
 
 ## Purpose
-Sends a film's rating to the member's Letterboxd film rating whenever it changes in Jellyfin (the web UI has no rating control, so in practice from clients, the API, or Jellyfin Enhanced's review mirror), not only inside a new diary entry, so a rating given after the watch was logged still reaches Letterboxd. Only real changes are sent, the plugin's own rating writes never echo back, and failures never affect diary sync. Added in 2.7.0 (#135); the website-login path's live check is #140.
+Sends a film's rating to the member's Letterboxd film rating whenever it changes in Jellyfin (the web UI has no rating control, so in practice from clients, the API, or Jellyfin Enhanced's review mirror), not only inside a new diary entry, so a rating given after the watch was logged still reaches Letterboxd. Only real changes are sent, the plugin's own rating writes never echo back, and failures never affect diary sync. Added in 2.7.0 (#135); the website-login path's live check is #140. The fork also sets the latest dated diary entry's own stars through the official API, because Letterboxd stores those separately from the film rating; the website-login session cannot edit an entry and reports that as unsupported.
 ## Requirements
 ### Requirement: Rating changes stream to Letterboxd automatically
 When a Jellyfin user's rating on a movie they have played changes through a save with reason UpdateUserData or UpdateUserRating, the plugin SHALL push the mapped half-star value to Letterboxd as the member's film rating for every enabled account of that user whose rating-sync toggle is on, without any user interaction. The film SHALL be resolved by TMDb id; items without one are skipped with a log line.
 
 #### Scenario: Rate after watching in a client app
 - **WHEN** a user finishes a film (already synced to the diary) and later rates it 7/10 in a Jellyfin client that saves ratings through the user-data API
-- **THEN** the user's Letterboxd film rating becomes 3.5 stars, and a sync-history entry with source "rating" records it
+- **THEN** the user's Letterboxd film rating becomes 3.5 stars, the latest dated diary entry for the film gets the same 3.5 stars, and a sync-history entry with source "rating" records it
 
 #### Scenario: Rating mirrored from a Jellyfin Enhanced review
 - **WHEN** Jellyfin Enhanced's review rating mirror is on and a user posts a 4-star review of a film they already watched
@@ -21,6 +21,21 @@ When a Jellyfin user's rating on a movie they have played changes through a save
 #### Scenario: Toggle off
 - **WHEN** an account's rating-sync toggle is off and the user rates a film
 - **THEN** nothing is pushed for that account, while other enabled accounts of the same user still receive the rating
+
+### Requirement: The latest dated diary entry receives the same rating
+After the film relationship update succeeds, the plugin SHALL set the rating on the member's most recent dated diary entry for the film, without creating, moving or reviewing an entry. A missing dated entry is not an error. A failed entry read or write SHALL fail the push so the existing retry path runs; the film relationship write is idempotent. A session that cannot edit an entry (the website login) SHALL report unsupported and leave the entry unchanged.
+
+#### Scenario: Diary entry exists
+- **WHEN** a played film has a dated diary entry and the user rates it 7/10
+- **THEN** the film rating and that entry's stars both become 3.5
+
+#### Scenario: No diary entry
+- **WHEN** a played film has no dated diary entry (the diary sync skipped it, or only a review-only log entry exists)
+- **THEN** the film rating is still updated, and the entry is left alone
+
+#### Scenario: Website-login session
+- **WHEN** the account is signed in through the Letterboxd website rather than the official API
+- **THEN** the film rating is updated and the diary entry is left unchanged, with the unsupported outcome logged
 
 ### Requirement: The plugin's own rating writes never echo back out
 Rating saves originating from the plugin itself SHALL NOT be streamed. All plugin-originated rating writes (diary import and the review-modal writeback) SHALL save with the Import reason, and the handler SHALL stream only UpdateUserRating saves.

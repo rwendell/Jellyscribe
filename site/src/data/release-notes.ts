@@ -10,6 +10,20 @@ export type ReleaseNotes = {
 
 export const releaseNotes: ReleaseNotes[] = [
   {
+    version: '2.15.3',
+    headline: 'Late ratings fill the diary entry, and a post-playback prompt asks for the rating',
+    summary:
+      'Letterboxd stores the film rating and each diary entry\'s stars separately. Upstream updated only the film rating when you rated a film after watching it, so the diary row stayed blank. This fork also patches the member\'s latest dated diary entry. It also adds an opt-in prompt in Jellyfin\'s web client: after a recently played, unrated film, a small star dialog asks for a rating and saves it into Jellyfin, where the normal rating sync writes both Letterboxd ratings. The prompt is web-client only (native apps do not load the injected script) and can be turned off under Integrations → Playback.',
+    highlights: {
+      new: [
+        'A rating set after the watch now updates the latest Letterboxd diary entry as well as the film rating.',
+        'An opt-in post-playback rating prompt in Jellyfin\'s web client saves half-star ratings into Jellyfin.',
+      ],
+    },
+    upgradeNotes:
+      'This is the rwendell/Jellyscribe fork. The plugin ID is unchanged, so it replaces an upstream install in place; configuration and sync history survive. The diary-entry update uses the official Letterboxd API; the website-login fallback still updates only the film rating.',
+  },
+  {
     version: '2.15.2',
     headline: 'Episodes are no longer logged twice as rewatches',
     summary:
