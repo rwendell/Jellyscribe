@@ -354,5 +354,210 @@
     } else {
         window.addEventListener("load", function () { setTimeout(addEntryPoints, 500); });
     }
+    /* ===== Post-playback rating prompt =====
+       The server's GET RatingPrompt answers with the most recent movie this user played and has
+       not rated. Polling replaces a playbackManager hook: Jellyfin's web client does not expose
+       that event bus to an injected plain script. The dialog saves the rating into Jellyfin and
+       lets the normal rating sync write Letterboxd, so there is no second write path. */
+    var PROMPT_ID = "jellyscribe-rating-prompt";
+    var PROMPT_DISMISS = "jellyscribeRatingPrompt:";
+    var promptState = { dialog: null, item: null, rating: 0, showing: false, checkedAt: 0, dismissed: {} };
+
+    function promptUrl() {
+        try {
+            return window.ApiClient && window.ApiClient.getUrl
+                ? window.ApiClient.getUrl("Jellyfin.Plugin.LetterboxdSync/RatingPrompt")
+                : "";
+        } catch (e) { return ""; }
+    }
+
+    function promptHeaders(extra) {
+        var h = extra || {};
+        try { h.Authorization = 'MediaBrowser Token="' + window.ApiClient.accessToken() + '"'; } catch (e) { }
+        return h;
+    }
+
+    function promptDismissed(id) {
+        if (promptState.dismissed[id]) return true;
+        try { return parseInt(localStorage.getItem(PROMPT_DISMISS + id) || "0", 10) > Date.now(); }
+        catch (e) { return false; }
+    }
+
+    function promptDismiss(id) {
+        promptState.dismissed[id] = true;
+        try { localStorage.setItem(PROMPT_DISMISS + id, String(Date.now() + 86400000)); } catch (e) { }
+    }
+
+    function buildPrompt() {
+        if (promptState.dialog && !promptState.dialog.isConnected) promptState.dialog = null;
+        if (promptState.dialog) return promptState.dialog;
+        var dialog = document.createElement("dialog");
+        dialog.id = PROMPT_ID;
+        dialog.setAttribute("aria-labelledby", PROMPT_ID + "-title");
+        var stars = "";
+        for (var i = 1; i <= 5; i++)
+            stars += '<span class="jsp-star" data-val="' + i + '">★<span class="on">★</span></span>';
+        dialog.innerHTML =
+            '<style>' +
+            '#' + PROMPT_ID + '{border:0;padding:0;background:transparent;max-width:none;max-height:none;color:#edeff5;}' +
+            '#' + PROMPT_ID + '::backdrop{background:rgba(0,0,0,.65);}' +
+            '#' + PROMPT_ID + ' .jsp-card{background:#1c1f27;border:1px solid rgba(255,255,255,.14);border-radius:14px;box-shadow:0 24px 70px -20px rgba(0,0,0,.9);width:min(360px,calc(100vw - 32px));padding:20px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-sizing:border-box;}' +
+            '#' + PROMPT_ID + ' .jsp-title{font-size:17px;line-height:1.35;margin:0 0 4px;font-weight:600;}' +
+            '#' + PROMPT_ID + ' .jsp-sub{color:#9aa1b5;font-size:12.5px;margin:0 0 14px;}' +
+            '#' + PROMPT_ID + ' .jsp-stars{display:flex;gap:6px;font-size:34px;line-height:1;cursor:pointer;user-select:none;outline:none;border-radius:6px;width:max-content;}' +
+            '#' + PROMPT_ID + ' .jsp-stars:focus-visible{box-shadow:0 0 0 2px #e8b84b;}' +
+            '#' + PROMPT_ID + ' .jsp-star{color:#5d6474;position:relative;display:inline-block;}' +
+            '#' + PROMPT_ID + ' .jsp-star .on{position:absolute;left:0;top:0;width:0;overflow:hidden;color:#e8b84b;pointer-events:none;}' +
+            '#' + PROMPT_ID + ' .jsp-star.full .on{width:100%;}' +
+            '#' + PROMPT_ID + ' .jsp-star.half .on{width:50%;}' +
+            '#' + PROMPT_ID + ' .jsp-val{color:#9aa1b5;font-size:12.5px;margin:8px 0 16px;min-height:18px;}' +
+            '#' + PROMPT_ID + ' .jsp-actions{display:flex;justify-content:flex-end;gap:8px;}' +
+            '#' + PROMPT_ID + ' button{font:inherit;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:#2b3040;color:#edeff5;padding:8px 13px;cursor:pointer;}' +
+            '#' + PROMPT_ID + ' button.primary{background:#e8b84b;border-color:#e8b84b;color:#1a1408;font-weight:600;}' +
+            '#' + PROMPT_ID + ' button:disabled{opacity:.5;cursor:default;}' +
+            '#' + PROMPT_ID + ' .jsp-status{color:#9aa1b5;font-size:12.5px;margin-top:10px;min-height:18px;}' +
+            '</style>' +
+            '<div class="jsp-card">' +
+            '<h2 class="jsp-title" id="' + PROMPT_ID + '-title">How was this film?</h2>' +
+            '<p class="jsp-sub"></p>' +
+            '<div class="jsp-stars focusable" role="slider" tabindex="0" aria-label="Rating" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" aria-valuetext="No rating">' + stars + '</div>' +
+            '<div class="jsp-val">No rating</div>' +
+            '<div class="jsp-actions"><button type="button" class="jsp-skip">Not now</button><button type="button" class="jsp-save primary" disabled>Save rating</button></div>' +
+            '<div class="jsp-status" role="status"></div>' +
+            '</div>';
+        document.body.appendChild(dialog);
+
+        var starsEl = dialog.querySelector(".jsp-stars");
+        var save = dialog.querySelector(".jsp-save");
+        var skip = dialog.querySelector(".jsp-skip");
+        var status = dialog.querySelector(".jsp-status");
+
+        function paint(value) {
+            promptState.rating = value || 0;
+            var nodes = dialog.querySelectorAll(".jsp-star");
+            for (var n = 0; n < nodes.length; n++) {
+                var starVal = parseFloat(nodes[n].getAttribute("data-val"));
+                nodes[n].classList.toggle("full", !!value && value >= starVal);
+                nodes[n].classList.toggle("half", !!value && value === starVal - 0.5);
+            }
+            starsEl.setAttribute("aria-valuenow", value || 0);
+            starsEl.setAttribute("aria-valuetext", value ? value + " out of 5 stars" : "No rating");
+            dialog.querySelector(".jsp-val").textContent = value ? value.toFixed(1).replace(".0", "") + " / 5" : "No rating";
+            save.disabled = !value;
+        }
+        dialog._paint = paint;
+
+        starsEl.addEventListener("click", function (e) {
+            var star = e.target.closest(".jsp-star");
+            if (!star) return;
+            var value = parseFloat(star.getAttribute("data-val"));
+            if (e.offsetX < star.offsetWidth / 2) value -= 0.5;
+            paint(value);
+        });
+        starsEl.addEventListener("keydown", function (e) {
+            var value = promptState.rating;
+            // ArrowDown is deliberately not handled: on a TV remote it moves focus to Save.
+            var step = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, PageUp: 1, PageDown: -1 }[e.key];
+            if (e.key === "Home") value = 0;
+            else if (e.key === "End") value = 5;
+            else if (step) value = Math.min(5, Math.max(0, value + step));
+            else return;
+            e.preventDefault();
+            e.stopPropagation();
+            paint(value);
+        });
+        skip.addEventListener("click", function () {
+            if (promptState.item) promptDismiss(promptState.item.id);
+            closePrompt();
+        });
+        save.addEventListener("click", function () {
+            var item = promptState.item, rating = promptState.rating;
+            if (!item || !rating) return;
+            save.disabled = true;
+            skip.disabled = true;
+            status.textContent = "Saving…";
+            fetch(promptUrl(), {
+                method: "POST",
+                headers: promptHeaders({ "Content-Type": "application/json" }),
+                body: JSON.stringify({ itemId: item.id, rating: rating })
+            }).then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+            }).then(function () {
+                status.textContent = "Saved — syncing to Letterboxd…";
+                setTimeout(closePrompt, 1400);
+            }).catch(function () {
+                save.disabled = false;
+                skip.disabled = false;
+                status.textContent = "Could not save; try again.";
+            });
+        });
+        dialog.addEventListener("close", function () {
+            promptState.showing = false;
+            promptState.item = null;
+            promptState.rating = 0;
+            save.disabled = false;
+            skip.disabled = false;
+            status.textContent = "";
+            paint(0);
+        });
+        // Escape and backdrop close count as "not now".
+        dialog.addEventListener("cancel", function () {
+            if (promptState.item) promptDismiss(promptState.item.id);
+        });
+        promptState.dialog = dialog;
+        return dialog;
+    }
+
+    function showPrompt(item) {
+        var dialog = buildPrompt();
+        if (promptState.showing) return;
+        promptState.item = item;
+        promptState.showing = true;
+        promptState.rating = 0;
+        dialog.querySelector(".jsp-title").textContent = "How was " + (item.title || "this film") + "?";
+        dialog.querySelector(".jsp-sub").textContent = (item.year ? "Rated " + item.year + " · " : "") + "← → to rate · ↓ for buttons";
+        dialog.querySelector(".jsp-status").textContent = "";
+        dialog.querySelector(".jsp-skip").disabled = false;
+        if (dialog._paint) dialog._paint(0);
+        if (!dialog.open) {
+            if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
+        }
+        try { dialog.querySelector(".jsp-stars").focus(); } catch (e) { }
+    }
+
+    function closePrompt() {
+        var dialog = promptState.dialog;
+        if (!dialog) return;
+        if (typeof dialog.close === "function") dialog.close(); else { dialog.removeAttribute("open"); promptState.showing = false; }
+    }
+
+    function playbackActive() {
+        var video = document.querySelector("video");
+        return !!video && !video.paused && !video.ended && video.readyState > 2;
+    }
+
+    function checkPrompt() {
+        if (promptState.showing || document.hidden || playbackActive()) return;
+        if (Date.now() - promptState.checkedAt < 10000) return;
+        promptState.checkedAt = Date.now();
+        var url = promptUrl();
+        if (!url) return;
+        try { if (!window.ApiClient || !window.ApiClient.accessToken()) return; } catch (e) { return; }
+        fetch(url, { headers: promptHeaders() })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d || !d.enabled || !d.item || !d.item.id || promptDismissed(d.item.id)) return;
+                showPrompt(d.item);
+            })
+            .catch(function () { });
+    }
+
+    setInterval(checkPrompt, 30000);
+    window.addEventListener("focus", checkPrompt);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) checkPrompt(); });
+    if (document.readyState === "complete") setTimeout(checkPrompt, 3000);
+    else window.addEventListener("load", function () { setTimeout(checkPrompt, 3000); });
+
     if (onRoute()) showWhenReady();
 })();

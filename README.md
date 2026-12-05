@@ -18,6 +18,15 @@ Automatically sync your Jellyfin watch history to your Letterboxd diary (films) 
 
 Uses Letterboxd's current JSON API (`/api/v0/production-log-entries`) and Serializd's API.
 
+## This fork
+
+`rwendell/Jellyscribe` is upstream 2.15.2 plus two changes:
+
+- **Late ratings update the diary entry too.** Upstream sends a changed Jellyfin rating to the film's Letterboxd rating only. Letterboxd keeps the film rating and each diary entry's stars separately, so a film rated after the watch left the diary row blank. This fork also PATCHes the member's latest dated diary entry for the film.
+- **Opt-in post-playback rating prompt (Jellyfin web client).** After a recently played, unrated film, a small star dialog asks for a rating. It saves into Jellyfin, and the normal rating sync does the Letterboxd write. Web client only: native apps and clients that do not load the injected script never see it. The toggle is under **Integrations → Playback** and is on by default.
+
+Everything else is upstream. The build still targets the upstream 10.11.9 SDK and runs on Jellyfin 12.x.
+
 <img alt="Jellyscribe dashboard inside the Jellyfin admin UI, showing sync stats and recent activity" src="docs/images/dashboard.png" />
 
 ## Features
@@ -36,7 +45,7 @@ Uses Letterboxd's current JSON API (`/api/v0/production-log-entries`) and Serial
 ### Ratings, reviews & diary
 
 - **Rating sync, both ways**, Jellyfin ratings (0-10) map to Letterboxd stars (0.5-5.0) or Serializd's 1-10 scale, and ratings you set on either service seed your Jellyfin user rating back
-- **Ratings after the watch**, rate a film any time after you've watched it and, about ten seconds after you settle on a score, it becomes your Letterboxd rating for that film. Jellyfin's own web app has no star rating (only the favourite heart), so the easy way in is [Jellyfin Enhanced](https://github.com/n00bcodr/Jellyfin-Enhanced) 12.10+: in its settings turn on "Enable User Written Reviews" and "Also save review star ratings as the user's Jellyfin rating", and the stars on your reviews sync. Any other app that saves ratings to Jellyfin works too. Only changes are sent (ratings already in Jellyfin when you update are left alone until you change them), and a failed send is retried a few times. Letterboxd counts a rating as a watch, so a film you haven't played in Jellyfin is never rated automatically; to rate a film you saw elsewhere, use **Review**. Once you watch it, the diary entry carries whatever rating Jellyfin holds. Jellyfin stores a "Like" (which some watchlist plugins set) as a 10/10 rating, so a Liked film is logged with 5 stars. Clearing a rating in Jellyfin does not unrate it on Letterboxd. Some apps (Infuse, for one) never save ratings to Jellyfin, so their ratings can't be synced. Letterboxd only for now, not Serializd
+- **Ratings after the watch**, rate a film any time after you've watched it and, about ten seconds after you settle on a score, it becomes your Letterboxd rating for that film. Jellyfin's own web app has no star rating (only the favourite heart), so the easy way in is [Jellyfin Enhanced](https://github.com/n00bcodr/Jellyfin-Enhanced) 12.10+: in its settings turn on "Enable User Written Reviews" and "Also save review star ratings as the user's Jellyfin rating", and the stars on your reviews sync. Any other app that saves ratings to Jellyfin works too. Only changes are sent (ratings already in Jellyfin when you update are left alone until you change them), and a failed send is retried a few times. Letterboxd counts a rating as a watch, so a film you haven't played in Jellyfin is never rated automatically; to rate a film you saw elsewhere, use **Review**. A rating set before the watch is included in the new diary entry; one set afterwards updates the latest entry too (this fork). Jellyfin stores a "Like" (which some watchlist plugins set) as a 10/10 rating, so a Liked film is logged with 5 stars. Clearing a rating in Jellyfin does not unrate it on Letterboxd. Some apps (Infuse, for one) never save ratings to Jellyfin, so their ratings can't be synced. Letterboxd only for now, not Serializd
 - **Favorites**, sync Jellyfin favorites as Letterboxd likes or Serializd likes
 - **Reviews**, write and post reviews to Letterboxd (films) or Serializd (shows or individual episodes) from the plugin dashboard
 - **Diary import**, mark Jellyfin movies or episodes as played if they're already in your Letterboxd or Serializd diary

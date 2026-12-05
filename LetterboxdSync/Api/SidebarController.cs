@@ -32,12 +32,21 @@ public class SidebarController : ControllerBase
     [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult GetSidebarJs()
+    public IActionResult GetSidebarJs([FromQuery] string? v = null)
     {
         var stream = _assembly.GetManifestResourceStream("LetterboxdSync.Web.sidebar.js");
         if (stream == null)
         {
             return NotFound();
+        }
+
+        // Same rule as the shared assets: only this build's URL may be cached for good. The
+        // injected tag carries ?v=<assembly version>, so an upgrade gets a new URL.
+        if (ControllerContext?.HttpContext != null)
+        {
+            Response.Headers.CacheControl = string.Equals(v, AssetVersion, StringComparison.Ordinal)
+                ? "public, max-age=31536000, immutable"
+                : "no-cache";
         }
 
         return File(stream, "application/javascript");

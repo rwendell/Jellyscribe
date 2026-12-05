@@ -38,6 +38,9 @@ public class RatingSyncHandlerTests : IDisposable
     private readonly Movie _movie;
     private DateTime _now = new(2026, 10, 4, 12, 0, 0, DateTimeKind.Utc);
     private readonly List<(string Slug, string FilmId, double Rating, string Account)> _pushes = new();
+    private readonly List<double> _diaryPushes = new();
+    private bool _diaryFails;
+    private DiaryRatingResult _diaryResult = DiaryRatingResult.Updated;
     private int _factoryCalls;
 
     public RatingSyncHandlerTests()
@@ -79,6 +82,14 @@ public class RatingSyncHandlerTests : IDisposable
                 {
                     lock (_pushes) _pushes.Add((ci.ArgAt<string>(0), ci.ArgAt<string>(1), ci.ArgAt<double>(2), username));
                     return Task.CompletedTask;
+                });
+            service.SetLatestDiaryEntryRatingAsync(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<CancellationToken>())
+                .Returns(ci =>
+                {
+                    if (_diaryFails)
+                        return Task.FromException<DiaryRatingResult>(new Exception("Letterboxd 503"));
+                    lock (_diaryPushes) _diaryPushes.Add(ci.ArgAt<double>(1));
+                    return Task.FromResult(_diaryResult);
                 });
             return Task.FromResult(service);
         };
@@ -292,6 +303,50 @@ public class RatingSyncHandlerTests : IDisposable
         Assert.Equal(SyncEventSources.Rating, evt.Source);
         Assert.Equal("Sinners · Rated 3.5 stars", evt.FilmTitle);
         Assert.Null(evt.ViewingDate);
+    }
+
+    [Fact]
+    public async Task Push_AlsoRatesTheLatestDiaryEntry()
+    {
+        AddAccount();
+        Save(7);
+        await DrainAfterWindow();
+
+        var diaryRating = Assert.Single(_diaryPushes);
+        Assert.Equal(3.5, diaryRating);
+    }
+
+    [Fact]
+    public async Task NoDiaryEntry_StillRecordsTheFilmRating()
+    {
+        AddAccount();
+        _diaryResult = DiaryRatingResult.NoEntry;
+        Save(7);
+        await DrainAfterWindow();
+
+        Assert.Equal(3.5, RatingPushStore.GetLastPushed(UserId, "lb-user", TmdbId));
+        Assert.Equal(0, _handler.PendingCount);
+    }
+
+    [Fact]
+    public async Task DiaryEntryRatingFailure_DoesNotRecordThePush_AndRetries()
+    {
+        AddAccount();
+        _diaryFails = true;
+        Save(7);
+        await DrainAfterWindow();
+
+        Assert.Null(RatingPushStore.GetLastPushed(UserId, "lb-user", TmdbId));
+        Assert.Equal(1, _handler.PendingCount);
+        Assert.Single(_pushes);                     // the film rating went through; it is idempotent
+
+        _diaryFails = false;
+        await DrainAfterRetryDelay(1);
+
+        Assert.Equal(3.5, RatingPushStore.GetLastPushed(UserId, "lb-user", TmdbId));
+        Assert.Equal(0, _handler.PendingCount);
+        Assert.Single(_diaryPushes);
+        Assert.Equal(2, _pushes.Count);
     }
 
     // Issue #193: Jellyfin stores a Like as a 10/10 rating, and watchlist plugins set Likes on films

@@ -80,6 +80,14 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool AutoApproveJellyseerrRequests { get; set; } = true;
 
     /// <summary>
+    /// Show a small "rate this film" dialog in Jellyfin's web client after a movie the user has
+    /// played and not rated. It saves the rating to Jellyfin, which then streams to Letterboxd
+    /// through <see cref="RatingSyncHandler"/>; it is not a separate write path. Web client only
+    /// (native apps do not load the injected script), and opt-out.
+    /// </summary>
+    public bool PromptForRating { get; set; } = true;
+
+    /// <summary>
     /// Anonymous opt-in usage telemetry state. Off by default; nothing is ever sent
     /// while disabled. See <see cref="TelemetryData"/> for what persists and why.
     /// </summary>

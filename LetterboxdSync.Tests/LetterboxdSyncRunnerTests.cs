@@ -853,7 +853,7 @@ public class LetterboxdSyncRunnerTests : IDisposable
         _userManager.GetUsers().Returns(new[] { user });
         AddAccount(userId);
 
-        var viewing = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        var viewing = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
         var movie = MakeMovie(1233413);
         _libraryManager.GetItemList(Arg.Any<InternalItemsQuery>()).Returns(new List<BaseItem> { movie });
         _userDataManager.GetUserData(user, movie).Returns(new UserItemData
@@ -868,6 +868,7 @@ public class LetterboxdSyncRunnerTests : IDisposable
             FilmTitle = "Sinners",
             TmdbId = 1233413,
             Username = "lachlan",
+            Account = "lb-user",
             Timestamp = DateTime.UtcNow,
             ViewingDate = viewing,
             Status = SyncStatus.Success,

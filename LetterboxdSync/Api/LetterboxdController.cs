@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using LetterboxdSync.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -1026,6 +1027,109 @@ public class LetterboxdController : JellyfinUserApiController
     }
 
     /// <summary>
+    /// The post-playback prompt's source: the most recent movie the calling user has played and
+    /// not rated, within the last six hours. Null when the prompt is off, the user has no enabled
+    /// account that syncs ratings, or there is nothing to ask about. The client polls this while
+    /// the Jellyfin web client is open; native clients never call it because they do not load the
+    /// injected script.
+    /// </summary>
+    [HttpGet("RatingPrompt")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult GetRatingPrompt()
+    {
+        var user = GetCurrentUser();
+        if (user == null || !Config.PromptForRating
+            || !Config.GetEnabledAccountsForUser(user.Id.ToString("N")).Any(a => a.SyncRatings))
+            return Ok(new { enabled = false, item = (object?)null });
+
+        var cutoff = DateTime.UtcNow.AddHours(-6);
+        var movies = _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Movie },
+            IsVirtualItem = false,
+            IsPlayed = true,
+            Recursive = true,
+            OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
+            Limit = 10,
+        });
+
+        foreach (var movie in movies)
+        {
+            var userData = _userDataManager.GetUserData(user, movie);
+            if (userData?.Played == true
+                && userData.LastPlayedDate.HasValue
+                && userData.LastPlayedDate.Value >= cutoff
+                && !(userData.Rating > 0))
+            {
+                return Ok(new
+                {
+                    enabled = true,
+                    item = new
+                    {
+                        id = movie.Id.ToString("N"),
+                        title = movie.Name,
+                        year = movie.ProductionYear,
+                    },
+                });
+            }
+        }
+
+        return Ok(new { enabled = true, item = (object?)null });
+    }
+
+    /// <summary>
+    /// Saves the prompt's rating into Jellyfin. It deliberately does not write to Letterboxd
+    /// directly: the normal RatingSyncHandler path then updates the film rating and the latest
+    /// diary entry, so the prompt behaves exactly like a rating set anywhere else.
+    /// </summary>
+    [HttpPost("RatingPrompt")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult SaveRatingPrompt([FromBody] RatingPromptRequest request)
+    {
+        if (!Config.PromptForRating)
+            return BadRequest(new { error = "The post-playback rating prompt is off" });
+
+        var user = GetCurrentUser();
+        if (user == null)
+            return BadRequest(new { error = "Could not determine user" });
+
+        if (!Guid.TryParse(request.ItemId, out var itemId))
+            return BadRequest(new { error = "Invalid item" });
+
+        var stars = request.Rating;
+        if (!stars.HasValue || stars.Value < 0.5 || stars.Value > 5.0
+            || Math.Abs(stars.Value * 2 - Math.Round(stars.Value * 2)) > 0.001)
+            return BadRequest(new { error = "Rating must be between 0.5 and 5.0 in half-star steps" });
+
+        var item = _libraryManager.GetItemById(itemId);
+        if (item == null || item.GetBaseItemKind() != BaseItemKind.Movie)
+            return NotFound(new { error = "Movie not found" });
+
+        var userData = _userDataManager.GetUserData(user, item);
+        if (userData == null)
+            return NotFound(new { error = "Movie not found" });
+
+        // The prompt only offers played films; refuse an unplayed one rather than let the
+        // rating handler's "do not mark a film watched by rating it" rule silently drop it.
+        if (!userData.Played)
+            return BadRequest(new { error = "The film has not been played" });
+
+        var jellyfinRating = Helpers.LetterboxdToJellyfinRating(stars);
+        if (!jellyfinRating.HasValue)
+            return BadRequest(new { error = "Invalid rating" });
+
+        userData.Rating = jellyfinRating.Value;
+        _userDataManager.SaveUserData(user, item, userData, UserDataSaveReason.UpdateUserRating, CancellationToken.None);
+
+        _logger.LogInformation("Saved post-playback rating for {Title} for {Username}: {Stars} stars",
+            item.Name, user.Username, stars.Value);
+
+        return Ok(new { ok = true, rating = jellyfinRating.Value });
+    }
+
+    /// <summary>
     /// Resolve a library movie by TMDb id for the given user. Shared by the
     /// rating writeback and the ItemRating read path so the two cannot drift.
     /// </summary>
@@ -1116,6 +1220,15 @@ public class SendLogsRequest
 {
     /// <summary>Optional free-text note from the user describing what went wrong.</summary>
     public string? Note { get; set; }
+}
+
+public class RatingPromptRequest
+{
+    /// <summary>The Jellyfin item id, as the prompt received it from GET RatingPrompt.</summary>
+    public string? ItemId { get; set; }
+
+    /// <summary>Letterboxd half-stars, 0.5 to 5.0.</summary>
+    public double? Rating { get; set; }
 }
 
 public class ReviewRequest

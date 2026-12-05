@@ -52,7 +52,7 @@ public class SidebarScriptStartupFilterTests : IDisposable
     {
         var html = SidebarScript.Inject(Page);
         Assert.Contains(SidebarScript.Tag + "\n</head>", html);
-        Assert.Contains("src=\"../LetterboxdSync/Web/sidebar.js\"", html);
+        Assert.Contains("src=\"../LetterboxdSync/Web/sidebar.js?v=", html);
     }
 
     [Theory]

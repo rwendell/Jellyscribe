@@ -484,6 +484,20 @@ public sealed class RatingSyncHandler : IHostedService, IDisposable
                 var film = await service.LookupFilmByTmdbIdAsync(tmdbId, ct).ConfigureAwait(false);
                 await service.SetFilmRatingAsync(film.Slug, film.FilmId, stars.Value, ct).ConfigureAwait(false);
 
+                // The film rating is what the film page shows; Letterboxd keeps a diary entry's
+                // own stars separately. A rating that arrived after the watch was logged must fill
+                // both, or the diary row stays blank. A failure here throws before the store write,
+                // so the whole push is retried (the film rating is idempotent).
+                var diary = await service.SetLatestDiaryEntryRatingAsync(tmdbId, stars.Value, ct).ConfigureAwait(false);
+                if (diary == DiaryRatingResult.Updated)
+                    _logger.LogInformation("Also rated the latest diary entry for {Title} {Stars} stars on Letterboxd for {Username} as {LbUser}",
+                        item.Name, stars.Value, user.Username, account.LetterboxdUsername);
+                else if (diary == DiaryRatingResult.NoEntry)
+                    _logger.LogInformation("No diary entry to rate for {Title} on Letterboxd for {Username} as {LbUser}; the film rating was updated",
+                        item.Name, user.Username, account.LetterboxdUsername);
+                else
+                    _logger.LogDebug("The website session cannot rate an existing diary entry for {Title}; the film rating was updated", item.Name);
+
                 RatingPushStore.RecordPushed(userIdN, account.LetterboxdUsername, tmdbId, stars.Value);
                 SyncHistory.Record(new SyncEvent
                 {

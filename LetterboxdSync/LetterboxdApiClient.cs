@@ -391,7 +391,7 @@ public class LetterboxdApiClient : ILetterboxdService
     /// The member's log entries for one film (<c>GET /log-entries?member=&amp;film=</c>), every
     /// page. A failed or incomplete read throws: reading it as "no entries" would log the film again.
     /// </summary>
-    internal async Task<List<LogEntrySummary>> GetMemberLogEntriesAsync(string filmLid)
+    internal async Task<List<LogEntrySummary>> GetMemberLogEntriesAsync(string filmLid, CancellationToken cancellationToken = default)
     {
         EnsureAuthenticated();
 
@@ -414,7 +414,7 @@ public class LetterboxdApiClient : ILetterboxdService
                 // Any review object counts, even an empty one: an entry that has one is never written over.
                 var hasReview = item.TryGetProperty("review", out var review) && review.ValueKind == JsonValueKind.Object;
                 entries.Add(new LogEntrySummary(idEl.GetString()!, date, hasReview));
-            }, CancellationToken.None).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
 
         return entries;
     }
@@ -436,6 +436,45 @@ public class LetterboxdApiClient : ILetterboxdService
         var error = ExtractRelationshipUpdateError(json);
         if (error != null)
             throw new Exception($"Letterboxd rejected rating {rating} for {filmSlug}: {error}");
+    }
+
+    public async Task<DiaryRatingResult> SetLatestDiaryEntryRatingAsync(int tmdbId, double rating, CancellationToken cancellationToken = default)
+    {
+        EnsureAuthenticated();
+
+        var film = await LookupFilmByTmdbIdAsync(tmdbId, cancellationToken).ConfigureAwait(false);
+        var entries = await GetMemberLogEntriesAsync(film.FilmId, cancellationToken).ConfigureAwait(false);
+
+        // The playback sync may still be writing the entry when a prompt rating arrives; diary
+        // reads lag writes, so look once more before deciding there is nothing to rate.
+        if (!entries.Any(e => e.DiaryDate.HasValue))
+        {
+            await Task.Delay(EntryReadRetryDelay, cancellationToken).ConfigureAwait(false);
+            entries = await GetMemberLogEntriesAsync(film.FilmId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var latest = entries
+            .Where(e => e.DiaryDate.HasValue)
+            .OrderByDescending(e => e.DiaryDate)
+            .FirstOrDefault();
+        if (latest == null)
+            return DiaryRatingResult.NoEntry;
+
+        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["rating"] = rating });
+        var response = await SendSignedAsync(HttpMethod.Patch, $"/log-entry/{Uri.EscapeDataString(latest.Id)}",
+            body, "application/json", authenticated: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new Exception($"Failed to update the diary entry rating: {response.StatusCode} {LetterboxdHttpClient.Truncate(json, 300)}");
+
+        // A LogEntryUpdateResponse reports a refused field (a rating off the scale, say) as an
+        // Error message in a 200 reply, the same shape as a film relationship update.
+        var error = ExtractRelationshipUpdateError(json);
+        if (error != null)
+            throw new Exception($"Letterboxd refused the diary entry rating: {error}");
+
+        return DiaryRatingResult.Updated;
     }
 
     /// <summary>

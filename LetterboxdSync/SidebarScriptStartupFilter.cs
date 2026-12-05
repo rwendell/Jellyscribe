@@ -23,7 +23,10 @@ internal static class SidebarScript
     internal const string Marker = "LetterboxdSync/Web/sidebar.js";
 
     // Relative to /web/ so it resolves under a server base URL (e.g. /jellyfin/web/).
-    internal const string Tag = "<script src=\"../LetterboxdSync/Web/sidebar.js\" defer></script>";
+    // The version query is a cache-buster: a new build gets a new URL, so a browser that cached
+    // the previous script (the TV kiosk does) still picks this one up after an upgrade.
+    internal static string Tag { get; } =
+        "<script src=\"../LetterboxdSync/Web/sidebar.js?v=" + typeof(SidebarScript).Assembly.GetName().Version + "\" defer></script>";
 
     /// <summary>
     /// Insert <see cref="Tag"/> before <c>&lt;/head&gt;</c>. Returns the input unchanged when it

@@ -58,6 +58,29 @@ public interface ILetterboxdService : IDisposable
     /// watched, which removes it from the member's watchlist.
     /// </summary>
     Task SetFilmRatingAsync(string filmSlug, string filmId, double rating, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sets the rating on the member's most recent diary entry for the film, without creating,
+    /// moving or reviewing an entry. <see cref="SetFilmRatingAsync"/> is the film-page rating;
+    /// this is the stars on the diary row, which Letterboxd stores separately. The default is
+    /// <see cref="DiaryRatingResult.Unsupported"/>, the website session's answer until its
+    /// change-rating action is wired up.
+    /// </summary>
+    Task<DiaryRatingResult> SetLatestDiaryEntryRatingAsync(int tmdbId, double rating, CancellationToken cancellationToken = default)
+        => Task.FromResult(DiaryRatingResult.Unsupported);
+}
+
+/// <summary>Outcome of <see cref="ILetterboxdService.SetLatestDiaryEntryRatingAsync"/>.</summary>
+public enum DiaryRatingResult
+{
+    /// <summary>This session cannot edit a diary entry. Nothing was changed.</summary>
+    Unsupported = 0,
+
+    /// <summary>The most recent diary entry now carries the rating.</summary>
+    Updated,
+
+    /// <summary>The member has no dated diary entry for the film. Nothing was changed.</summary>
+    NoEntry,
 }
 
 /// <summary>Outcome of <see cref="ILetterboxdService.AddReviewToDiaryEntryAsync"/>.</summary>

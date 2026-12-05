@@ -191,7 +191,7 @@ public class SidebarTransformTests
 
         var result = SidebarTransformCallback.Transform(payload);
 
-        Assert.Contains("<script src=\"../LetterboxdSync/Web/sidebar.js\" defer></script>", result);
+        Assert.Contains("src=\"../LetterboxdSync/Web/sidebar.js?v=", result);
         Assert.Contains("</head>", result);
         // Script should appear before </head>
         var scriptIdx = result.IndexOf("sidebar.js");
