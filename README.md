@@ -27,6 +27,8 @@ Uses Letterboxd's current JSON API (`/api/v0/production-log-entries`) and Serial
 
 Everything else is upstream. The build still targets the upstream 10.11.9 SDK and runs on Jellyfin 12.x.
 
+Install it by adding `https://raw.githubusercontent.com/rwendell/Jellyscribe/main/manifest.json` as a Jellyfin plugin repository, or by replacing `Jellyscribe.dll` and `HtmlAgilityPack.dll` in the plugin folder and restarting.
+
 <img alt="Jellyscribe dashboard inside the Jellyfin admin UI, showing sync stats and recent activity" src="docs/images/dashboard.png" />
 
 ## Features
